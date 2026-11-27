@@ -119,7 +119,7 @@ export async function listPages() {
         title: data.title || slug,
         description: data.description || '',
         data,
-        body: parsed.content.trimStart(),
+        body: parsed.content,
         route: slug === 'home' ? '/' : `/${slug}`,
       });
     }
@@ -156,7 +156,7 @@ export async function savePage(slug, payload) {
     description: payload.description || '',
     ...(payload.data || {}),
   };
-  const fileContent = matter.stringify(String(payload.body ?? ''), frontmatter);
+  const fileContent = serializeMarkdown(frontmatter, payload.body);
   await fs.writeFile(mdPath, fileContent, 'utf8');
   return {
     slug: safeSlug,
@@ -240,7 +240,7 @@ export async function listCollections() {
         title: String(data.title || slug),
         summary: String(data.summary || data.description || ''),
         data,
-        body: parsed.content.trimStart(),
+        body: parsed.content,
       });
     }
 
@@ -310,9 +310,14 @@ export async function saveCollectionItem(collectionId, slug, payload) {
     cleanData.summary = String(payload.summary);
   }
 
-  const fileContent = matter.stringify(String(payload.body ?? ''), cleanData);
+  const fileContent = serializeMarkdown(cleanData, payload.body);
   await fs.writeFile(path.join(colDir, `${safeSlug}.md`), fileContent, 'utf8');
   return { collection: safeCol, slug: safeSlug };
+}
+
+function serializeMarkdown(data, body) {
+  // gray-matter adds a final newline to the body. Serialize just the front matter here.
+  return matter.stringify('', data).slice(0, -1) + String(body ?? '');
 }
 
 export async function deleteCollectionItem(collectionId, slug) {

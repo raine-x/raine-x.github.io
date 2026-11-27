@@ -7,7 +7,7 @@
       "id": "hero-1",
       "type": "hero",
       "data": {
-        "badge": "RaineBlog · 2026",
+        "badge": "最近更新于2026/11/27",
         "title": "欢迎来到我的主页",
         "subtitle": "在校学生 / AI 辅助开发实践者。在这里展示我的个人项目、实验原型与技术思考。此博客由自研博客编辑程序制作。",
         "primaryBtn": {
@@ -28,37 +28,6 @@
         "align": "center"
       },
       "hidden": false
-    },
-    {
-      "id": "bento-1",
-      "type": "bento",
-      "data": {
-        "title": "此刻状态",
-        "columns": 2,
-        "cards": [
-          {
-            "label": "主力方式",
-            "value": "AI 辅助工程开发",
-            "note": "拆解需求、架构设计与快速原型验证",
-            "href": ""
-          },
-          {
-            "label": "最新实验",
-            "value": "自研轻量静态引擎",
-            "note": "积木拼装页面 · 本地 /studio 可视化编辑",
-            "href": "/works/custom-site-engine"
-          },
-          {
-            "label": "写作习惯",
-            "value": "100% 纯 Markdown",
-            "note": "支持 Obsidian / Typora 与网页端互通",
-            "href": "/posts/why-i-built-my-own-engine"
-          }
-        ]
-      },
-      "style": {
-        "span": 12
-      }
     },
     {
       "id": "feed-works",

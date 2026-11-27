@@ -23,5 +23,7 @@ related: []
 4. **0 运行时静态输出**：构建结果 `dist/` 不含任何后台代码或前端重型框架 JS，打开即秒开。
 
 像是这样：
-![image.png](/assets/image-mwf1qnp4.png)
-它依旧是模板化的组合方式，但是我让它实现了动态渲染和实时编辑。
+
+![image.png](/assets/image-mwymfz44.png)
+
+借鉴VSCode的markdown编辑思路，直接在原文修改，保留markdwon的编写方式。

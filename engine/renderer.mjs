@@ -566,7 +566,7 @@ export function renderShell({ site, pageTitle, description, currentRoute, bodyHt
     (() => {
       const es = new EventSource('/__livereload');
       es.onmessage = (e) => {
-        if (e.data === 'reload' && !(window.__INLINE_SKIP_RELOAD_UNTIL__ && Date.now() < window.__INLINE_SKIP_RELOAD_UNTIL__)) {
+        if (e.data === 'reload' && !window.__INLINE_MARKDOWN_EDITING__ && !(window.__INLINE_SKIP_RELOAD_UNTIL__ && Date.now() < window.__INLINE_SKIP_RELOAD_UNTIL__)) {
           location.reload();
         }
       };
@@ -701,6 +701,43 @@ export function renderCollectionIndex(collection, workspace, options = {}) {
   });
 }
 
+function renderTableOfContents(headings) {
+  if (headings.length < 2) return '';
+
+  const entries = [];
+  let section = null;
+  for (const heading of headings) {
+    if (heading.depth === 3 && section) {
+      section.children.push(heading);
+    } else {
+      const entry = { heading, children: [] };
+      entries.push(entry);
+      if (heading.depth === 2) section = entry;
+    }
+  }
+
+  const renderLink = ({ slug, text, number }) => `
+    <a class="toc-link" href="#${escapeHtml(slug)}">
+      ${number === null ? '' : `<span class="toc-number">${number}.</span>`}
+      <span>${escapeHtml(text)}</span>
+    </a>`;
+
+  return `<details open class="toc-box">
+    <summary>目录大纲</summary>
+    <nav class="toc-body" aria-label="目录大纲">
+      <ul class="toc-list" role="list">
+        ${entries.map(({ heading, children }) => `
+          <li class="toc-level-${heading.depth}">
+            ${renderLink(heading)}
+            ${children.length ? `<ul class="toc-sublist" role="list">
+              ${children.map((child) => `<li class="toc-level-3">${renderLink(child)}</li>`).join('')}
+            </ul>` : ''}
+          </li>`).join('')}
+      </ul>
+    </nav>
+  </details>`;
+}
+
 export function renderCollectionItem(item, collection, workspace, options = {}) {
   const isDev = Boolean(options.isDev);
   const items = collection.items.filter((i) => !i.data.draft);
@@ -785,21 +822,7 @@ export function renderCollectionItem(item, collection, workspace, options = {}) 
       }
     </header>
 
-    ${
-      rendered.headings.length > 1
-        ? `<details open class="toc-box">
-            <summary>目录大纲</summary>
-            <ul class="toc-list">
-              ${rendered.headings
-                .map(
-                  (h) =>
-                    `<li class="depth-${h.depth}"><a href="#${escapeHtml(h.slug)}">${escapeHtml(h.text)}</a></li>`
-                )
-                .join('')}
-            </ul>
-          </details>`
-        : ''
-    }
+    ${renderTableOfContents(rendered.headings)}
 
     <div class="prose"${devAttrs(isDev, 'data-inline-prose="item"')}>${rendered.html}</div>
 

@@ -165,7 +165,8 @@
   let dragSourceIdx = null;
   let activePopover = null;
   let activeModal = null;
-  let activeMdCleanup = null;
+  let activeMarkdown = null;
+  let entitySave = Promise.resolve();
   let editAbort = null;
 
   function uid(prefix) {
@@ -254,18 +255,29 @@
 
   function setDirty(val) {
     dirty = val;
-    const dot = document.getElementById('ie-status-dot');
-    const txt = document.getElementById('ie-status-text');
-    if (dot) dot.classList.toggle('dirty', dirty);
-    if (txt) txt.textContent = dirty ? '未保存' : '已保存';
+    updateSaveStatus();
   }
 
-  async function saveCurrentEntity({ refreshAfter = false, silent = false } = {}) {
+  function updateSaveStatus() {
+    const dot = document.getElementById('ie-status-dot');
+    const txt = document.getElementById('ie-status-text');
+    if (dot) dot.classList.toggle('dirty', dirty || Boolean(activeMarkdown?.pending));
+    if (txt) txt.textContent = activeMarkdown?.status || (dirty ? '未保存' : '已保存');
+  }
+
+  function queueEntitySave(url, body) {
+    const snapshot = structuredClone(body);
+    const pending = entitySave.then(() => api(url, 'PUT', snapshot));
+    entitySave = pending.catch(() => {});
+    return pending;
+  }
+
+  async function saveCurrentEntity({ refreshAfter = false, silent = false, autosave = false } = {}) {
     if (!workspace) return;
     if (pageContext.kind === 'page') {
       const page = getCurrentPageModel();
       if (page) {
-        await api(`/api/studio/pages/${encodeURIComponent(page.slug)}`, 'PUT', {
+        await queueEntitySave(`/api/studio/pages/${encodeURIComponent(page.slug)}`, {
           kind: page.kind,
           title: page.title,
           description: page.description,
@@ -277,7 +289,7 @@
     } else if (pageContext.kind === 'collection') {
       const col = getCurrentCollectionModel();
       if (col) {
-        await api(`/api/studio/collections/${encodeURIComponent(col.id)}`, 'PUT', {
+        await queueEntitySave(`/api/studio/collections/${encodeURIComponent(col.id)}`, {
           title: col.title,
           description: col.description,
           defaultView: col.defaultView,
@@ -288,13 +300,13 @@
     } else if (pageContext.kind === 'item') {
       const item = getCurrentItemModel();
       if (item) {
-        await api(
+        await queueEntitySave(
           `/api/studio/items/${encodeURIComponent(item.collection)}/${encodeURIComponent(item.slug)}`,
-          'PUT',
           { data: item.data, body: item.body }
         );
       }
     }
+    if (autosave) return;
     setDirty(false);
     if (!silent) toast('已保存到本地文件');
     if (refreshAfter) {
@@ -350,11 +362,8 @@
   }
 
   async function refreshMainFromServer() {
+    await activeMarkdown?.finish();
     closePopover();
-    if (activeMdCleanup) {
-      activeMdCleanup();
-      activeMdCleanup = null;
-    }
     teardownEditMode();
 
     const res = await fetch(location.href, { cache: 'no-store' });
@@ -498,7 +507,8 @@
     });
     document.getElementById('ie-btn-save')?.addEventListener('click', async () => {
       try {
-        await saveCurrentEntity();
+        if (activeMarkdown) await activeMarkdown.flush();
+        else await saveCurrentEntity();
         await saveSite({ silent: true });
       } catch (err) {
         toast(err.message);
@@ -506,6 +516,7 @@
     });
     document.getElementById('ie-btn-build')?.addEventListener('click', async () => {
       try {
+        await activeMarkdown?.flush();
         if (dirty) await saveCurrentEntity({ silent: true });
         const res = await api('/api/studio/build', 'POST', {});
         toast(`静态构建完成：${res.pageCount} 个页面（${res.durationMs}ms）-> dist/`);
@@ -513,6 +524,7 @@
         toast(err.message);
       }
     });
+    updateSaveStatus();
   }
 
   function toggleDrawer(name) {
@@ -526,13 +538,15 @@
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
-      if (dirty) {
-        try {
+      try {
+        await activeMarkdown?.finish();
+        if (dirty) {
           await saveCurrentEntity({ silent: true });
           await saveSite({ silent: true });
-        } catch (err) {
-          toast(err.message);
         }
+      } catch (err) {
+        toast(err.message);
+        return;
       }
     }
 
@@ -1231,10 +1245,6 @@
   function teardownEditMode() {
     closePopover();
     closeModal();
-    if (activeMdCleanup) {
-      activeMdCleanup();
-      activeMdCleanup = null;
-    }
     if (editAbort) {
       editAbort.abort();
       editAbort = null;
@@ -1246,7 +1256,7 @@
     });
 
     document
-      .querySelectorAll('.ie-block-bar, .ie-inserter, .ie-sub-controls, .ie-add-card-tile, .ie-prose-edit-btn, .ie-inline-panel, .ie-hero-empty-btn, .ie-footer-add-btn')
+      .querySelectorAll('.ie-block-bar, .ie-inserter, .ie-sub-controls, .ie-add-card-tile, .ie-md-actions, .ie-inline-panel, .ie-hero-empty-btn, .ie-footer-add-btn')
       .forEach((el) => el.remove());
 
     document.querySelectorAll('[contenteditable="true"]').forEach((el) => {
@@ -1577,9 +1587,8 @@
       } else if (block.type === 'markdown') {
         const proseEl = secEl.querySelector('[data-inline-prose="block"]');
         if (proseEl) {
-          attachMarkdownTrigger(proseEl, () => block.data.body || '', async (nextMd) => {
+          attachMarkdownEditor(proseEl, () => block.data.body || '', (nextMd) => {
             block.data.body = nextMd;
-            await saveCurrentEntity({ refreshAfter: true });
           });
         }
       } else if (block.type !== 'divider') {
@@ -2023,9 +2032,8 @@
       });
     }
     if (proseEl) {
-      attachMarkdownTrigger(proseEl, () => page.body || '', async (nextMd) => {
+      attachMarkdownEditor(proseEl, () => page.body || '', (nextMd) => {
         page.body = nextMd;
-        await saveCurrentEntity({ refreshAfter: true });
       });
     }
   }
@@ -2286,9 +2294,8 @@
     }
 
     if (proseEl) {
-      attachMarkdownTrigger(proseEl, () => item.body || '', async (nextMd) => {
+      attachMarkdownEditor(proseEl, () => item.body || '', (nextMd) => {
         item.body = nextMd;
-        await saveCurrentEntity({ refreshAfter: true });
       });
     }
   }
@@ -2337,203 +2344,305 @@
     );
   }
 
-  // ---------- In-Place Split Markdown Editor ----------
-  function attachMarkdownTrigger(proseEl, getMarkdown, onSaveMarkdown) {
+  // ---------- Inline Markdown Editing ----------
+  function attachMarkdownEditor(proseEl, getMarkdown, setMarkdown) {
     const signal = editSignal();
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'ie-mini-btn active ie-prose-edit-btn';
-    btn.innerHTML = '✏️ 编辑正文 (Markdown)';
-    proseEl.parentNode.insertBefore(btn, proseEl);
+    let blocks = [];
+    let renderVersion = 0;
+    const actions = document.createElement('div');
+    actions.className = 'ie-md-actions';
+    actions.innerHTML = '<button type="button" class="ie-mini-btn" data-md-add>＋ 添加段落</button><button type="button" class="ie-mini-btn" data-md-source>编辑全文 Markdown</button>';
+    proseEl.after(actions);
 
-    const open = () => {
-      if (!editMode) return;
-      openInlineMarkdownEditor(proseEl, btn, getMarkdown, onSaveMarkdown);
-    };
-    btn.addEventListener('click', open, { signal });
-    proseEl.addEventListener('dblclick', open, { signal });
-  }
+    async function renderBlocks() {
+      const version = ++renderVersion;
+      const { blocks: nextBlocks } = await api('/api/studio/preview-md', 'POST', {
+        markdown: getMarkdown(),
+        editable: true,
+      });
+      if (signal.aborted || version !== renderVersion) return;
 
-  async function openInlineMarkdownEditor(proseEl, triggerBtn, getMarkdown, onSaveMarkdown) {
-    if (activeMdCleanup) {
-      activeMdCleanup();
-      activeMdCleanup = null;
+      blocks = nextBlocks;
+      const fragment = document.createDocumentFragment();
+      blocks.forEach((block, index) => {
+        const element = document.createElement('div');
+        element.className = 'ie-md-block';
+        element.dataset.mdBlock = index;
+        element.tabIndex = 0;
+        element.innerHTML = block.html || '<span class="ie-md-empty">编辑 Markdown 源码</span>';
+        fragment.appendChild(element);
+      });
+      proseEl.replaceChildren(fragment);
     }
 
-    const initialMd = getMarkdown();
-    triggerBtn.style.display = 'none';
-    proseEl.style.display = 'none';
+    async function openBlock(range, element) {
+      const previous = activeMarkdown;
+      const offset = previous?.proseEl === proseEl ? previous.mapOffset(range.start) : range.start;
+      await previous?.finish();
+      if (signal.aborted || activeMarkdown) return;
+      if (element && !element.isConnected) {
+        const index = blocks.findIndex((block) => block.start <= offset && offset <= block.end);
+        if (index < 0) return;
+        range = blocks[index];
+        element = proseEl.querySelector(`[data-md-block="${index}"]`);
+      }
 
-    const editorWrap = document.createElement('div');
-    editorWrap.className = 'ie-md-editor';
-    editorWrap.innerHTML = `
-      <div class="ie-md-toolbar">
-        <button type="button" class="ie-mini-btn" data-md-ins="h2">H2</button>
-        <button type="button" class="ie-mini-btn" data-md-ins="h3">H3</button>
-        <button type="button" class="ie-mini-btn" data-md-wrap="**">B</button>
-        <button type="button" class="ie-mini-btn" data-md-wrap="*">I</button>
+      renderVersion += 1;
+
+      const original = getMarkdown();
+      if (!element) {
+        range = range.append ? { ...range, start: original.length, end: original.length } : { start: 0, end: original.length };
+        element = document.createElement('div');
+        element.className = 'ie-md-block';
+        if (range.append) proseEl.appendChild(element);
+        else proseEl.replaceChildren(element);
+      }
+      const chunk = original.slice(range.start, range.end);
+      const normalizedChunk = chunk.replace(/\r\n?/g, '\n');
+      const lineBreak = original.match(/\r\n|\r|\n/)?.[0] ?? '\n';
+      const trailingBreaks = original.match(/(?:\r\n|\r|\n)+$/)?.[0].replace(/\r\n?/g, '\n').length ?? 0;
+      const gap = range.append && original.trim() ? lineBreak.repeat(Math.max(0, 2 - trailingBreaks)) : '';
+      const textarea = document.createElement('textarea');
+      textarea.className = 'ie-md-input';
+      textarea.setAttribute('aria-label', '编辑 Markdown 源码');
+      textarea.placeholder = '输入 Markdown…';
+      textarea.spellcheck = false;
+      textarea.value = chunk;
+      const toolbar = document.createElement('div');
+      toolbar.className = 'ie-md-toolbar';
+      toolbar.innerHTML = `
+        <button type="button" class="ie-mini-btn" data-md-ins="## ">H2</button>
+        <button type="button" class="ie-mini-btn" data-md-ins="### ">H3</button>
+        <button type="button" class="ie-mini-btn" data-md-wrap="**">粗体</button>
+        <button type="button" class="ie-mini-btn" data-md-wrap="*">斜体</button>
         <button type="button" class="ie-mini-btn" data-md-ins="code">代码块</button>
         <button type="button" class="ie-mini-btn" data-md-ins="callout">提示框</button>
         <button type="button" class="ie-mini-btn" data-md-ins="link">链接</button>
-        <label class="ie-mini-btn" style="cursor:pointer;">
-          📷 上传图片
-          <input type="file" accept="image/*" id="ie-md-upload" style="display:none;" />
-        </label>
-        <span style="font-size:11px; color:var(--ie-muted);">支持 Ctrl+V 直接粘贴截图</span>
-        <div class="ie-spacer"></div>
-        <button type="button" class="ie-mini-btn" id="ie-md-toggle-split">隐藏预览</button>
-        <button type="button" class="ie-mini-btn" id="ie-md-cancel">取消</button>
-        <button type="button" class="ie-mini-btn active" id="ie-md-done">✓ 完成并保存</button>
-      </div>
-      <div class="ie-md-split" id="ie-md-split">
-        <textarea class="ie-md-input" id="ie-md-textarea" spellcheck="false" placeholder="开始书写 Markdown…">${escHtml(initialMd)}</textarea>
-        <div class="ie-md-preview prose" id="ie-md-preview"></div>
-      </div>
-    `;
-    proseEl.insertAdjacentElement('afterend', editorWrap);
+        <button type="button" class="ie-mini-btn" data-md-image>插入图片</button>
+        <input type="file" accept="image/*" hidden />
+        <button type="button" class="ie-mini-btn" data-md-finish>完成</button>
+      `;
+      element.removeAttribute('tabindex');
+      element.classList.add('ie-md-current');
+      element.replaceChildren(toolbar, textarea);
+      let saved = original;
+      let timer;
+      let saving;
+      let closing;
+      let composition;
+      let endComposition;
+      let uploading;
+      let pickingImage = false;
+      let error = false;
 
-    const textarea = editorWrap.querySelector('#ie-md-textarea');
-    const preview = editorWrap.querySelector('#ie-md-preview');
-    const splitEl = editorWrap.querySelector('#ie-md-split');
-    let previewTimer = null;
-    let syncLock = null;
-
-    const updatePreview = async () => {
-      try {
-        const res = await fetch('/api/studio/preview-md', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ markdown: textarea.value }),
+      function flush() {
+        clearTimeout(timer);
+        if (saving) return saving;
+        saving = (async () => {
+          await uploading;
+          await composition;
+          error = false;
+          while (saved !== getMarkdown()) {
+            const snapshot = getMarkdown();
+            updateSaveStatus();
+            await saveCurrentEntity({ autosave: true });
+            saved = snapshot;
+            await composition;
+          }
+        })().catch((err) => {
+          error = true;
+          throw err;
+        }).finally(() => {
+          saving = null;
+          updateSaveStatus();
         });
-        const data = await res.json();
-        if (data.html !== undefined) {
-          preview.innerHTML = data.html;
-        }
-      } catch {
-        // Ignore transient preview errors
+        updateSaveStatus();
+        return saving;
       }
-    };
 
-    updatePreview();
+      function finish() {
+        if (closing) return closing;
+        closing = (async () => {
+          await uploading;
+          await composition;
+          textarea.readOnly = true;
+          await flush();
+          await renderBlocks();
+          activeMarkdown = null;
+          window.__INLINE_MARKDOWN_EDITING__ = false;
+          updateSaveStatus();
+        })().finally(() => {
+          textarea.readOnly = false;
+          closing = null;
+        });
+        return closing;
+      }
 
-    textarea.addEventListener('input', () => {
-      setDirty(true);
-      clearTimeout(previewTimer);
-      previewTimer = setTimeout(updatePreview, 140);
-    });
+      function updateSource() {
+        if (composition) return;
+        const text = textarea.value;
+        const nextChunk = text === normalizedChunk ? chunk : text.replace(/\n/g, lineBreak);
+        const insert = range.append && nextChunk ? gap + nextChunk : nextChunk;
+        setMarkdown(original.slice(0, range.start) + insert + original.slice(range.end));
+        error = false;
+        clearTimeout(timer);
+        if (getMarkdown() !== saved) {
+          timer = setTimeout(() => flush().catch(reportMarkdownError), 800);
+        }
+        resizeTextarea();
+        updateSaveStatus();
+      }
 
-    const syncScroll = (source, target, tag) => {
-      if (syncLock && syncLock !== tag) return;
-      syncLock = tag;
-      const srcMax = Math.max(1, source.scrollHeight - source.clientHeight);
-      const dstMax = Math.max(0, target.scrollHeight - target.clientHeight);
-      target.scrollTop = (source.scrollTop / srcMax) * dstMax;
-      requestAnimationFrame(() => {
-        if (syncLock === tag) syncLock = null;
-      });
-    };
-    textarea.addEventListener('scroll', () => syncScroll(textarea, preview, 'left'));
-    preview.addEventListener('scroll', () => syncScroll(preview, textarea, 'right'));
+      function resizeTextarea() {
+        textarea.style.height = 'auto';
+        textarea.style.height = `${textarea.scrollHeight + 2}px`;
+      }
 
-    const insertAtCursor = (snippet) => {
-      const start = textarea.selectionStart;
-      const end = textarea.selectionEnd;
-      const val = textarea.value;
-      textarea.value = val.slice(0, start) + snippet + val.slice(end);
-      textarea.selectionStart = textarea.selectionEnd = start + snippet.length;
-      textarea.focus();
-      textarea.dispatchEvent(new Event('input'));
-    };
+      function insertText(text, caretOffset = text.length, selectionLength = 0) {
+        const start = textarea.selectionStart;
+        textarea.setRangeText(text, start, textarea.selectionEnd, 'end');
+        textarea.focus({ preventScroll: true });
+        textarea.setSelectionRange(start + caretOffset, start + caretOffset + selectionLength);
+        updateSource();
+      }
 
-    const wrapSelection = (marker) => {
-      const start = textarea.selectionStart;
-      const end = textarea.selectionEnd;
-      const val = textarea.value;
-      const sel = val.slice(start, end) || '文本';
-      const next = `${marker}${sel}${marker}`;
-      textarea.value = val.slice(0, start) + next + val.slice(end);
-      textarea.selectionStart = start + marker.length;
-      textarea.selectionEnd = start + marker.length + sel.length;
-      textarea.focus();
-      textarea.dispatchEvent(new Event('input'));
-    };
-
-    editorWrap.querySelectorAll('[data-md-wrap]').forEach((btn) => {
-      btn.addEventListener('click', () => wrapSelection(btn.getAttribute('data-md-wrap')));
-    });
-    editorWrap.querySelectorAll('[data-md-ins]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const k = btn.getAttribute('data-md-ins');
-        if (k === 'h2') insertAtCursor('\n## 二级标题\n');
-        else if (k === 'h3') insertAtCursor('\n### 三级标题\n');
-        else if (k === 'code') insertAtCursor('\n```js\nconsole.log("hello");\n```\n');
-        else if (k === 'callout') insertAtCursor('\n> [!TIP]\n> 在这里写下提示内容。\n');
-        else if (k === 'link') insertAtCursor('[链接文字](https://example.com)');
-      });
-    });
-
-    const uploadFile = async (file) => {
-      const reader = new FileReader();
-      reader.onload = async () => {
-        try {
-          const res = await api('/api/studio/upload', 'POST', {
-            filename: file.name || `paste-${Date.now()}.png`,
-            data: reader.result,
+      function uploadImage(file) {
+        if (uploading) return;
+        uploading = (async () => {
+          const data = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(reader.error);
+            reader.readAsDataURL(file);
           });
-          insertAtCursor(`\n![${file.name || 'image'}](${res.asset.url})\n`);
-          toast(`已上传图片到 ${res.asset.url}`);
-        } catch (err) {
-          toast(err.message);
+          const { asset } = await api('/api/studio/upload', 'POST', { filename: file.name, data });
+          const label = (file.name || '图片').replace(/[\[\]\\]/g, '\\$&');
+          insertText(`\n![${label}](${asset.url})\n`);
+        })().catch(reportMarkdownError).finally(() => { uploading = null; });
+      }
+
+      textarea.addEventListener('input', updateSource);
+      textarea.addEventListener('compositionstart', () => {
+        clearTimeout(timer);
+        composition = new Promise((resolve) => { endComposition = resolve; });
+        updateSaveStatus();
+      });
+      textarea.addEventListener('compositionend', () => {
+        composition = null;
+        updateSource();
+        endComposition?.();
+      });
+      textarea.addEventListener('paste', (event) => {
+        const image = [...event.clipboardData.items].find((item) => item.type.startsWith('image/'))?.getAsFile();
+        if (image) {
+          event.preventDefault();
+          uploadImage(image);
         }
+      });
+
+      const imageInput = toolbar.querySelector('input');
+      toolbar.addEventListener('mousedown', (event) => {
+        if (event.target.closest('button')) event.preventDefault();
+      });
+      toolbar.addEventListener('click', (event) => {
+        const button = event.target.closest('button');
+        if (!button || textarea.readOnly || composition) return;
+        const { mdWrap, mdIns } = button.dataset;
+        if (mdWrap) {
+          const selection = textarea.value.slice(textarea.selectionStart, textarea.selectionEnd) || '文本';
+          insertText(mdWrap + selection + mdWrap, mdWrap.length, selection.length);
+        } else if (mdIns) {
+          const snippets = {
+            code: '\n```js\nconsole.log("hello");\n```\n',
+            callout: '\n> [!TIP]\n> 在这里写下提示内容。\n',
+            link: '[链接文字](https://example.com)',
+          };
+          insertText(snippets[mdIns] ?? mdIns);
+        } else if (button.hasAttribute('data-md-image')) {
+          pickingImage = true;
+          imageInput.click();
+        } else if (button.hasAttribute('data-md-finish')) {
+          finish().catch(reportMarkdownError);
+        }
+      });
+      imageInput.addEventListener('change', () => {
+        pickingImage = false;
+        if (imageInput.files[0]) uploadImage(imageInput.files[0]);
+        imageInput.value = '';
+      });
+      imageInput.addEventListener('cancel', () => {
+        pickingImage = false;
+        textarea.focus({ preventScroll: true });
+      });
+      element.addEventListener('focusout', () => {
+        setTimeout(() => {
+          if (activeMarkdown === session && !pickingImage && !element.contains(document.activeElement)) {
+            finish().catch(reportMarkdownError);
+          }
+        }, 0);
+      });
+      textarea.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && !event.isComposing && !composition) {
+          event.stopPropagation();
+          finish().catch(reportMarkdownError);
+        }
+      });
+      const session = {
+        proseEl,
+        mapOffset: (offset) => offset > range.start ? offset + getMarkdown().length - original.length : offset,
+        get pending() { return Boolean(composition || uploading || saving || getMarkdown() !== saved); },
+        get status() {
+          if (error) return '保存失败 · 点击重试';
+          if (saving) return '保存中…';
+          return this.pending ? '未保存' : '';
+        },
+        flush,
+        finish,
       };
-      reader.readAsDataURL(file);
-    };
+      activeMarkdown = session;
+      window.__INLINE_MARKDOWN_EDITING__ = true;
+      resizeTextarea();
+      textarea.focus({ preventScroll: !range.append });
+      updateSaveStatus();
+    }
 
-    editorWrap.querySelector('#ie-md-upload')?.addEventListener('change', (e) => {
-      const f = e.target.files?.[0];
-      if (f) uploadFile(f);
+    function activate(event) {
+      const target = event.target.closest('[data-md-block]');
+      if (!target || target.classList.contains('ie-md-current')) return;
+      if (event.target.closest('.copy-code-btn')) {
+        const code = target.querySelector('.code-block code')?.textContent || '';
+        navigator.clipboard.writeText(code).then(() => toast('已复制')).catch(reportMarkdownError);
+        return;
+      }
+      event.preventDefault();
+      openBlock(blocks[Number(target.dataset.mdBlock)], target).catch(reportMarkdownError);
+    }
+
+    proseEl.addEventListener('mousedown', (event) => {
+      if (activeMarkdown && !event.target.closest('.ie-md-current')) event.preventDefault();
+    }, { signal });
+    proseEl.addEventListener('click', activate, { signal });
+    proseEl.addEventListener('keydown', (event) => {
+      if (event.target.matches('[data-md-block]') && (event.key === 'Enter' || event.key === ' ')) activate(event);
+    }, { signal });
+    actions.addEventListener('mousedown', (event) => {
+      if (activeMarkdown && event.target.closest('button')) event.preventDefault();
     });
-
-    textarea.addEventListener('paste', (e) => {
-      const items = e.clipboardData?.items || [];
-      for (const item of items) {
-        if (item.type?.startsWith('image/')) {
-          e.preventDefault();
-          const f = item.getAsFile();
-          if (f) uploadFile(f);
-          break;
-        }
+    actions.addEventListener('click', (event) => {
+      if (event.target.closest('[data-md-add]')) {
+        openBlock({ start: getMarkdown().length, append: true }).catch(reportMarkdownError);
+      } else if (event.target.closest('[data-md-source]')) {
+        openBlock({ start: 0 }).catch(reportMarkdownError);
       }
     });
 
-    editorWrap.querySelector('#ie-md-toggle-split')?.addEventListener('click', (e) => {
-      const hidePrev = preview.style.display === 'none';
-      preview.style.display = hidePrev ? '' : 'none';
-      splitEl.classList.toggle('single-pane', !hidePrev);
-      e.target.textContent = hidePrev ? '隐藏预览' : '显示双栏预览';
+    renderBlocks().catch((err) => {
+      if (!signal.aborted) reportMarkdownError(err);
     });
+  }
 
-    const cleanup = () => {
-      clearTimeout(previewTimer);
-      editorWrap.remove();
-      proseEl.style.display = '';
-      triggerBtn.style.display = '';
-      activeMdCleanup = null;
-    };
-    activeMdCleanup = cleanup;
-
-    editorWrap.querySelector('#ie-md-cancel')?.addEventListener('click', () => {
-      setDirty(false);
-      cleanup();
-    });
-
-    editorWrap.querySelector('#ie-md-done')?.addEventListener('click', async () => {
-      const val = textarea.value;
-      cleanup();
-      await onSaveMarkdown(val);
-    });
-
-    textarea.focus();
+  function reportMarkdownError(err) {
+    toast(err.message || 'Markdown 编辑失败');
   }
 
   // ---------- Draggable Smart-Positioned Floating Popovers ----------
@@ -3129,6 +3238,30 @@
   }
 
   // ---------- Keyboard Shortcuts ----------
+  document.addEventListener('click', async (event) => {
+    const link = event.target.closest('a[href]');
+    if (!activeMarkdown || !link || event.defaultPrevented || event.button !== 0 ||
+        event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ||
+        link.closest('[data-inline-prose]') || link.target || link.hasAttribute('download')) return;
+    const destination = new URL(link.href);
+    if (destination.origin !== location.origin ||
+        (destination.pathname === location.pathname && destination.search === location.search)) return;
+
+    event.preventDefault();
+    try {
+      await activeMarkdown.finish();
+      location.assign(destination.href);
+    } catch (err) {
+      reportMarkdownError(err);
+    }
+  });
+
+  window.addEventListener('beforeunload', (event) => {
+    if (!activeMarkdown?.pending) return;
+    event.preventDefault();
+    event.returnValue = true;
+  });
+
   document.addEventListener('keydown', async (e) => {
     if (e.key === 'Escape') {
       closePopover();
@@ -3139,7 +3272,8 @@
     } else if (editMode && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
       try {
-        await saveCurrentEntity();
+        if (activeMarkdown) await activeMarkdown.flush();
+        else await saveCurrentEntity();
         await saveSite({ silent: true });
       } catch (err) {
         toast(err.message);

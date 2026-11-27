@@ -643,16 +643,77 @@ ${headerExtraCss}
 .meta-kv-item span { color: var(--muted); margin-right: 6px; }
 
 .toc-box {
-  margin-bottom: 28px;
-  padding: 16px 18px;
+  max-inline-size: 44rem;
+  margin-block-end: 28px;
   border-radius: var(--radius);
   ${cardSurfaceCss}
 }
-.toc-box summary { font-size: 14px; font-weight: 700; cursor: pointer; }
-.toc-list { margin: 10px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
-.toc-list li.depth-3 { padding-left: 16px; }
-.toc-list a { color: var(--muted); }
-.toc-list a:hover { color: var(--accent); }
+.toc-box summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  min-height: 44px;
+  border-radius: inherit;
+  list-style: none;
+  font-size: 0.875rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.toc-box summary::-webkit-details-marker { display: none; }
+.toc-box summary::after {
+  content: '';
+  flex: 0 0 0.5rem;
+  height: 0.5rem;
+  margin-inline-end: 3px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+  color: var(--muted);
+}
+.toc-box[open] summary::after { transform: rotate(225deg); }
+.toc-box summary:hover { background: var(--accent-soft); }
+.toc-body { border-top: 1px solid var(--border); padding: 6px 8px 8px; }
+.toc-list, .toc-sublist { margin: 0; padding: 0; list-style: none; }
+.toc-list { display: grid; gap: 2px; }
+.toc-link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 0.875rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.toc-level-2 > .toc-link {
+  grid-template-columns: minmax(2.3ch, max-content) minmax(0, 1fr);
+  font-weight: 600;
+}
+.toc-number {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.toc-sublist {
+  margin: 1px 0 4px 15px;
+  padding-inline-start: 9px;
+  border-inline-start: 1px solid var(--border);
+}
+.toc-level-3 > .toc-link {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.toc-link:hover, .toc-link:focus-visible {
+  color: var(--text);
+  background: var(--accent-soft);
+}
+.toc-box summary:focus-visible, .toc-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 
 .prose {
   font-size: 16px;

@@ -35,19 +35,22 @@ const CALLOUT_LABELS = {
  * 将 Markdown 渲染为 HTML，并提取目录（headings）与估算阅读时长。
  * 支持 highlight.js 代码高亮与 GitHub/Obsidian 风格 `> [!TIP]` 提示框。
  */
-export function renderMarkdown(markdownText = '') {
+export function renderMarkdown(markdownText = '', { editable = false } = {}) {
   const headings = [];
   const usedSlugs = new Map();
+  let h2Number = 0;
 
   const renderer = {
     heading({ tokens, depth }) {
       const innerHtml = this.parser.parseInline(tokens);
       const rawText = innerHtml.replace(/<[^>]+>/g, '').trim();
       const slug = slugifyHeading(rawText, usedSlugs);
+      const number = depth === 2 ? ++h2Number : null;
+      const prefix = number === null ? '' : `${number}. `;
       if (depth >= 2 && depth <= 3) {
-        headings.push({ depth, text: rawText, slug });
+        headings.push({ depth, text: rawText, slug, number });
       }
-      return `<h${depth} id="${escapeHtml(slug)}"><a class="heading-anchor" href="#${escapeHtml(slug)}" aria-hidden="true">#</a>${innerHtml}</h${depth}>\n`;
+      return `<h${depth} id="${escapeHtml(slug)}"><a class="heading-anchor" href="#${escapeHtml(slug)}" aria-hidden="true">#</a>${prefix}${innerHtml}</h${depth}>\n`;
     },
 
     code({ text, lang }) {
@@ -81,12 +84,40 @@ export function renderMarkdown(markdownText = '') {
   });
   parser.use({ renderer });
 
+  if (editable) return { blocks: renderEditableBlocks(parser, String(markdownText ?? '')) };
   const html = parser.parse(String(markdownText ?? ''));
   return {
     html,
     headings,
     readingMinutes: estimateReadingMinutes(markdownText),
   };
+}
+
+function renderEditableBlocks(parser, source) {
+  const normalized = source.replace(/\r\n?/g, '\n');
+  const tokens = parser.lexer(normalized);
+
+  // The lexer can fold link definitions into other tokens. Keep those sources together.
+  if (tokens.map((token) => token.raw).join('') !== normalized || tokens.some((token) => token.type === 'html')) {
+    return [{ start: 0, end: source.length, html: parser.parser(tokens) }];
+  }
+
+  const extraCarriageReturns = [...source.matchAll(/\r\n/g)].map((match, index) => match.index - index);
+  let carriageReturnIndex = 0;
+  const sourceOffset = (offset) => {
+    while (extraCarriageReturns[carriageReturnIndex] < offset) carriageReturnIndex += 1;
+    return offset + carriageReturnIndex;
+  };
+  let offset = 0;
+  const blocks = [];
+  for (const token of tokens) {
+    const start = offset;
+    offset += token.raw.length;
+    if (token.type === 'space') continue;
+    const end = start + token.raw.replace(/\n+$/, '').length;
+    blocks.push({ start: sourceOffset(start), end: sourceOffset(end), html: parser.parser([token]) });
+  }
+  return blocks;
 }
 
 export function estimateReadingMinutes(text = '') {

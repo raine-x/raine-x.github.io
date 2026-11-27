@@ -102,7 +102,7 @@ async function handleApi(req, res, pathname) {
 
     if (req.method === 'POST' && pathname === '/api/studio/preview-md') {
       const body = await readJsonBody(req);
-      const rendered = renderMarkdown(body.markdown || '');
+      const rendered = renderMarkdown(body.markdown || '', { editable: body.editable === true });
       return sendJson(res, 200, rendered);
     }
 

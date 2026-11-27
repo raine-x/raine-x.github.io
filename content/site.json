@@ -4,16 +4,17 @@
   "brandName": "郝欣雨の博客",
   "tagline": "独立思考、自由记录与工程实验的自留地",
   "siteUrl": "https://raine-x.github.io",
-  "footerText": "由自研轻量引擎构建 · 纯 Markdown 驱动 ",
+  "footerText": "由自研轻量引擎构建",
   "theme": {
-    "preset": "paper",
+    "preset": "lab",
     "colorMode": "auto",
     "accent": "#ea580c",
     "font": "sans",
     "maxWidth": "960px",
     "radius": "10px",
     "customColors": {},
-    "motion": "blur-in"
+    "motion": "blur-in",
+    "cardStyle": "glass"
   },
   "nav": [
     {
