@@ -2212,10 +2212,10 @@
             <input type="text" class="ie-input" id="ie-item-repo" value="${escHtml(item.data.repoUrl || '')}" placeholder="https://github.com/..." />
           </div>
           <div class="ie-field">
-            <label>首页精选 / 草稿开关</label>
+            <label>精选 / 草稿开关</label>
             <div style="display:flex; gap:12px; align-items:center; height:34px;">
               <label style="display:inline-flex; gap:5px; align-items:center; cursor:pointer; color:var(--ie-text);">
-                <input type="checkbox" id="ie-item-featured" ${item.data.featured ? 'checked' : ''} /> 精选
+                <input type="checkbox" id="ie-item-featured" ${item.data.featured ? 'checked' : ''} /> 设为精选
               </label>
               <label style="display:inline-flex; gap:5px; align-items:center; cursor:pointer; color:var(--ie-text);">
                 <input type="checkbox" id="ie-item-draft" ${item.data.draft ? 'checked' : ''} /> 设为草稿
@@ -2272,7 +2272,7 @@
         if (v.trim()) item.data.repoUrl = v.trim();
         else delete item.data.repoUrl;
       }, true);
-      bindItemInput('#ie-item-featured', (v) => { item.data.featured = v; });
+      bindItemInput('#ie-item-featured', (v) => { item.data.featured = v; }, true);
       bindItemInput('#ie-item-draft', (v) => { item.data.draft = v; }, true);
 
       panel.querySelectorAll('[data-rel-ref]').forEach((cb) => {

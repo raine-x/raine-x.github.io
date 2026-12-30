@@ -20,9 +20,18 @@ function formatCode(prefix, index) {
   return `${prefix}-${String(index + 1).padStart(2, '0')}`;
 }
 
+function featuredFirst(items) {
+  return [...items].sort((a, b) => Number(Boolean(b.data.featured)) - Number(Boolean(a.data.featured)));
+}
+
+function renderFeaturedBadge(item) {
+  return item.data.featured ? '<span class="pill pill-featured">精选</span>' : '';
+}
+
 function renderItemCard(item, collectionMeta, index, { view = 'grid', relatedCount = 0, isDev = false } = {}) {
   const code = formatCode(collectionMeta?.itemPrefix, index);
   const statusLabel = item.data.status ? STATUS_LABELS[item.data.status] || item.data.status : '';
+  const featuredBadge = renderFeaturedBadge(item);
   const tags = Array.isArray(item.data.tags) ? item.data.tags : [];
   const tagsAttr = escapeHtml(tags.join(','));
   const dateStr = item.data.date ? escapeHtml(item.data.date) : '';
@@ -33,9 +42,10 @@ function renderItemCard(item, collectionMeta, index, { view = 'grid', relatedCou
   if (view === 'list') {
     return `<article class="list-row" data-tags="${tagsAttr}"${itemAttrs}>
       <div>
-        <div class="card-kicker" style="justify-content:flex-start; gap:10px;">
+        <div class="card-kicker" style="justify-content:flex-start; gap:10px; flex-wrap:wrap;">
           ${code ? `<span>${escapeHtml(code)}</span>` : ''}
           ${dateStr ? `<time>${dateStr}</time>` : ''}
+          ${featuredBadge}
           ${statusLabel ? `<span class="pill pill-accent">${escapeHtml(statusLabel)}</span>` : ''}
           ${relatedCount > 0 ? `<span>· ${relatedCount} 篇关联</span>` : ''}
         </div>
@@ -55,7 +65,10 @@ function renderItemCard(item, collectionMeta, index, { view = 'grid', relatedCou
     return `<article class="timeline-item" data-tags="${tagsAttr}"${itemAttrs}>
       <div class="card-kicker">
         <span>${dateStr || code || collectionMeta?.title || ''}</span>
-        ${statusLabel ? `<span class="pill pill-accent">${escapeHtml(statusLabel)}</span>` : ''}
+        <div class="card-kicker-meta">
+          ${featuredBadge}
+          ${statusLabel ? `<span class="pill pill-accent">${escapeHtml(statusLabel)}</span>` : ''}
+        </div>
       </div>
       <h3 class="card-title"><a href="${escapeHtml(item.route)}">${escapeHtml(item.title)}</a></h3>
       ${item.summary ? `<p class="card-desc">${escapeHtml(item.summary)}</p>` : ''}
@@ -72,15 +85,18 @@ function renderItemCard(item, collectionMeta, index, { view = 'grid', relatedCou
     <div>
       <div class="card-kicker">
         <span>${escapeHtml(code || dateStr || collectionMeta?.title || '')}</span>
-        ${
-          statusLabel
-            ? `<span class="pill pill-accent">${escapeHtml(statusLabel)}</span>`
-            : relatedCount > 0
-              ? `<span>${relatedCount} 篇关联</span>`
-              : dateStr && code
-                ? `<time>${dateStr}</time>`
-                : ''
-        }
+        <div class="card-kicker-meta">
+          ${featuredBadge}
+          ${
+            statusLabel
+              ? `<span class="pill pill-accent">${escapeHtml(statusLabel)}</span>`
+              : relatedCount > 0
+                ? `<span>${relatedCount} 篇关联</span>`
+                : dateStr && code
+                  ? `<time>${dateStr}</time>`
+                  : ''
+          }
+        </div>
       </div>
       <h3 class="card-title"><a href="${escapeHtml(item.route)}">${escapeHtml(item.title)}</a></h3>
       ${item.summary ? `<p class="card-desc">${escapeHtml(item.summary)}</p>` : ''}
@@ -231,7 +247,7 @@ function renderBlock(block, workspace, relatedCountMap, blockIndex = 0, isDev = 
       if (data.featuredOnly) items = items.filter((i) => Boolean(i.data.featured));
       if (data.tagFilter) items = items.filter((i) => (i.data.tags || []).includes(data.tagFilter));
       const limit = Number(data.limit) > 0 ? Number(data.limit) : 6;
-      items = items.slice(0, limit);
+      items = featuredFirst(items).slice(0, limit);
       const view = ['grid', 'list', 'timeline'].includes(data.view) ? data.view : col.defaultView;
 
       return `<section class="${secClass}"${secAttrs}>
@@ -618,7 +634,7 @@ export function renderPage(page, workspace, options = {}) {
 export function renderCollectionIndex(collection, workspace, options = {}) {
   const isDev = Boolean(options.isDev);
   const relatedCountMap = buildRelatedCountMap(workspace.collections);
-  const items = isDev ? collection.items : collection.items.filter((i) => !i.data.draft);
+  const items = featuredFirst(isDev ? collection.items : collection.items.filter((i) => !i.data.draft));
   const visibleCount = collection.items.filter((i) => !i.data.draft).length;
   const allTags = Array.from(new Set(items.flatMap((i) => i.data.tags || []))).sort((a, b) =>
     a.localeCompare(b, 'zh-CN')
@@ -740,6 +756,7 @@ function renderTableOfContents(headings) {
 
 export function renderCollectionItem(item, collection, workspace, options = {}) {
   const isDev = Boolean(options.isDev);
+  const isWork = collection.id === 'works';
   const items = collection.items.filter((i) => !i.data.draft);
   const idx = items.findIndex((i) => i.slug === item.slug);
   const prevItem = idx >= 0 ? items[idx + 1] : null;
@@ -750,11 +767,12 @@ export function renderCollectionItem(item, collection, workspace, options = {}) 
   const allItemsByRef = new Map();
   for (const col of workspace.collections) {
     for (const entry of col.items) {
-      if (!entry.data.draft) allItemsByRef.set(entry.ref, entry);
+      if (!entry.data.draft || (isDev && isWork)) allItemsByRef.set(entry.ref, entry);
     }
   }
 
-  const relatedRefs = new Set(Array.isArray(item.data.related) ? item.data.related : []);
+  const selectedRefs = Array.isArray(item.data.related) ? item.data.related : [];
+  const relatedRefs = new Set(selectedRefs);
   for (const entry of allItemsByRef.values()) {
     if ((entry.data.related || []).includes(item.ref)) {
       relatedRefs.add(entry.ref);
@@ -764,6 +782,15 @@ export function renderCollectionItem(item, collection, workspace, options = {}) 
   const relatedItems = Array.from(relatedRefs)
     .map((ref) => allItemsByRef.get(ref))
     .filter(Boolean);
+  const nextItems = isWork
+    ? relatedItems.filter((entry) => selectedRefs.includes(entry.ref))
+    : [nextItem].filter(Boolean);
+  const nextLinks = nextItems.map((entry) => `
+    <a class="card" style="text-align:right;" href="${escapeHtml(entry.route)}">
+      <div class="card-kicker" style="justify-content:flex-end;"><span>下一条 →</span></div>
+      <div style="margin-top:6px;font-weight:700;">${escapeHtml(entry.title)}</div>
+    </a>`).join('');
+  const backToWorks = `<a class="card" style="text-align:right;font-weight:700;" href="${escapeHtml(collection.route)}">返回作品首页 →</a>`;
 
   const statusLabel = item.data.status ? STATUS_LABELS[item.data.status] || item.data.status : '';
   const tags = Array.isArray(item.data.tags) ? item.data.tags : [];
@@ -793,6 +820,7 @@ export function renderCollectionItem(item, collection, workspace, options = {}) 
       <div class="card-kicker" style="justify-content:flex-start; gap:10px; flex-wrap:wrap;">
         ${item.data.date ? `<time>${escapeHtml(item.data.date)}</time>` : ''}
         <span>约 ${rendered.readingMinutes} 分钟阅读</span>
+        ${renderFeaturedBadge(item)}
         ${statusLabel ? `<span class="pill pill-accent">${escapeHtml(statusLabel)}</span>` : ''}
       </div>
       <h1 class="hero-title"${devAttrs(isDev, 'data-inline-item-title')}>${escapeHtml(item.title)}</h1>
@@ -851,18 +879,14 @@ export function renderCollectionItem(item, collection, workspace, options = {}) 
     }
 
     ${
-      prevItem || nextItem
-        ? `<nav class="grid-2" style="margin-top:44px; padding-top:24px; border-top:1px solid var(--border);" aria-label="上下篇">
+      isWork || prevItem || nextItem
+        ? `<nav class="grid-2" style="margin-top:44px; padding-top:24px; border-top:1px solid var(--border);" aria-label="${isWork ? '作品导航' : '上下篇'}">
             <div>${
               prevItem
                 ? `<a class="card" href="${escapeHtml(prevItem.route)}"><div class="card-kicker"><span>← 上一条</span></div><div style="margin-top:6px;font-weight:700;">${escapeHtml(prevItem.title)}</div></a>`
                 : ''
             }</div>
-            <div>${
-              nextItem
-                ? `<a class="card" style="text-align:right;" href="${escapeHtml(nextItem.route)}"><div class="card-kicker" style="justify-content:flex-end;"><span>下一条 →</span></div><div style="margin-top:6px;font-weight:700;">${escapeHtml(nextItem.title)}</div></a>`
-                : ''
-            }</div>
+            <div style="display:grid;gap:12px;align-content:start;">${nextLinks || (isWork ? backToWorks : '')}</div>
           </nav>`
         : ''
     }

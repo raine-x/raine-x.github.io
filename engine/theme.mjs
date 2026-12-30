@@ -478,6 +478,14 @@ ${headerExtraCss}
   color: var(--muted);
 }
 
+.card-kicker-meta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .card-title {
   margin: 10px 0 0;
   font-size: 18px;
@@ -538,6 +546,14 @@ ${headerExtraCss}
   border-color: transparent;
   color: var(--accent);
   font-weight: 600;
+}
+
+.pill-featured {
+  background: transparent;
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 /* List & Timeline Views */

@@ -48,7 +48,7 @@
       "type": "collection-feed",
       "data": {
         "title": "最新笔记与复盘",
-        "subtitle": "按时间倒序展示，可随时在 Studio 改成时间轴或卡片视图",
+        "subtitle": "精选内容优先，其余按时间倒序展示",
         "collection": "posts",
         "view": "list",
         "limit": 5,
